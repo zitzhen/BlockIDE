@@ -4,10 +4,11 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { SubmenuAction } from '../../../../../base/common/actions.js';
 import { IContextMenuDelegate } from '../../../../../base/browser/contextmenu.js';
 import { $, getActiveElement } from '../../../../../base/browser/dom.js';
 import { mainWindow } from '../../../../../base/browser/window.js';
-import { timeout } from '../../../../../base/common/async.js';
+import { retry, timeout } from '../../../../../base/common/async.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { DisposableStore, IDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
@@ -27,7 +28,7 @@ import { TestConfigurationService } from '../../../../../platform/configuration/
 import { ContextKeyService } from '../../../../../platform/contextkey/browser/contextKeyService.js';
 import { IContextKey, IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
 import { ContextMenuHandler } from '../../../../../platform/contextview/browser/contextMenuHandler.js';
-import { IContextViewService } from '../../../../../platform/contextview/browser/contextView.js';
+import { IContextMenuService, IContextViewService } from '../../../../../platform/contextview/browser/contextView.js';
 import { TestInstantiationService } from '../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { MockKeybindingService } from '../../../../../platform/keybinding/test/common/mockKeybindingService.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
@@ -38,16 +39,18 @@ import { NullTelemetryService } from '../../../../../platform/telemetry/common/t
 import { IsSessionsWindowContext } from '../../../../../workbench/common/contextkeys.js';
 import { ChatConfiguration } from '../../../../../workbench/contrib/chat/common/constants.js';
 import { ChatContextKeys } from '../../../../../workbench/contrib/chat/common/actions/chatContextKeys.js';
+import { findOnboardingTarget } from '../../../../../workbench/contrib/onboarding/browser/spotlight/onboardingTarget.js';
 import { IViewsService } from '../../../../../workbench/services/views/common/viewsService.js';
 import { Menus } from '../../../../../workbench/contrib/sessions/browser/menus.js';
 import { IsPhoneLayoutContext, SessionIsArchivedContext, SessionItemIsMultiSelectionContext } from '../../../../../workbench/contrib/sessions/common/contextkeys.js';
 import { ARCHIVE_SESSION_COMMAND_ID, SHOW_SESSION_APPLICATION_FILTERS_COMMAND_ID } from '../../../../../workbench/contrib/sessions/common/sessionCommands.js';
 import { SESSIONS_LIST_INBOX_ENABLED_SETTING } from '../../../../../workbench/contrib/sessions/common/sessionConfig.js';
 import { ISession, ISessionChangeset, ISessionChangesetOperation, ISessionEnvironment, SessionChangesetOperationScope, SessionChangesetOperationStatus } from '../../../../../workbench/services/sessions/common/session.js';
-import { IInboxNotificationsService, IInboxSessionAttention, InboxNotificationPriority, InboxTab } from '../../../../../workbench/contrib/sessions/common/inboxNotificationsService.js';
+import { ISessionAttentionService, IInboxSessionAttention, InboxNotificationPriority, InboxTab } from '../../../../../workbench/contrib/sessions/common/sessionAttentionService.js';
 import { buildTestSession } from '../../../../../workbench/contrib/sessions/test/common/testSessionBuilder.js';
 import { TestSessionsList } from '../../../../../workbench/contrib/sessions/test/browser/views/testSessionsList.js';
-import { SessionItemCanMergePullRequestContext, SessionItemContextMenuId, SessionItemInboxStateContext, SessionsGrouping, SessionsList, SessionsSorting } from '../../../../../workbench/contrib/sessions/browser/views/sessionsList.js';
+import { getSessionArchiveOnboardingTargetId, SessionItemCanMergePullRequestContext, SessionItemContextMenuId, SessionItemInboxStateContext, SessionsGrouping, SessionsList, SessionsSorting } from '../../../../../workbench/contrib/sessions/browser/views/sessionsList.js';
+import { getInboxPullRequestMergeOperation } from '../../../../../workbench/contrib/sessions/common/sessionInbox.js';
 import { ISessionsListModelService, SessionsListModelService } from '../../../../../workbench/contrib/sessions/browser/sessionsListModelService.js';
 import { ISessionsService } from '../../../../../workbench/contrib/sessions/browser/sessionsService.js';
 import { SessionsListFilters } from '../../../../../workbench/contrib/sessions/browser/views/sessionsListFilters.js';
@@ -55,7 +58,7 @@ import { SessionsInboxScope } from '../../../../../workbench/contrib/sessions/br
 import { ISessionsListNotice, SessionsListNotification } from '../../../../../workbench/contrib/sessions/browser/views/sessionsListNotification.js';
 import { IsWorkspaceGroupCappedContext, SessionsView, SessionsViewCompactContext, SessionsViewGroupingContext, SessionsViewSortingContext } from '../../../../../workbench/contrib/sessions/browser/views/sessionsView.js';
 import { createListHarness, TestCommandService } from './sessionsListTestUtils.js';
-import '../../browser/views/sessionsViewActions.js';
+import { SessionsArchiveActionsContribution } from '../../browser/views/sessionsViewActions.js';
 
 suite('Sessions - View Menu', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -80,6 +83,7 @@ suite('Sessions - View Menu', () => {
 			[ChatSessionArchiveActionWordingSettingId]: wording,
 		});
 		store.add(configurationService.onDidChangeConfigurationEmitter);
+		store.add(new SessionsArchiveActionsContribution(configurationService));
 		const contextKeyService = store.add(new ContextKeyService(configurationService));
 		ChatContextKeys.enabled.bindTo(contextKeyService).set(true);
 		const sorting = SessionsViewSortingContext.bindTo(contextKeyService);
@@ -355,7 +359,7 @@ suite('Sessions - View Menu', () => {
 	test('inbox triage menu respects the mode, triage state, and disabled AI', () => {
 		const { snapshot, grouping, contextKeyService } = createMenu();
 		const state = SessionItemInboxStateContext.bindTo(contextKeyService);
-		const actions = () => snapshot(SessionItemContextMenuId).filter(item => ['Dismiss from Inbox', 'Return to Inbox', 'Put on Hold', 'Snooze...', 'Mark Session as Done'].includes(item.title)).map(item => item.title);
+		const actions = () => snapshot(SessionItemContextMenuId).filter(item => ['Return to Inbox', 'Put on Hold', 'Snooze...', 'Mark as Done'].includes(item.title)).map(item => item.title);
 		const archiveFilter = () => snapshot(Menus.SessionsViewFilter).filter(item => ['Show Done', 'Show Archived'].includes(item.title)).map(item => item.title);
 		const ordinary = actions();
 		const ordinaryFilter = archiveFilter();
@@ -367,12 +371,12 @@ suite('Sessions - View Menu', () => {
 		const held = actions();
 		ChatContextKeys.enabled.bindTo(contextKeyService).set(false);
 		assert.deepStrictEqual({ ordinary, ordinaryFilter, active, done, held, hidden: actions(), inboxFilter: archiveFilter() }, {
-			ordinary: [], ordinaryFilter: ['Show Done'], active: ['Put on Hold', 'Snooze...', 'Dismiss from Inbox', 'Mark Session as Done'], done: ['Return to Inbox', 'Put on Hold', 'Snooze...', 'Mark Session as Done'],
-			held: ['Return to Inbox', 'Snooze...', 'Dismiss from Inbox', 'Mark Session as Done'], hidden: [], inboxFilter: ['Show Done'],
+			ordinary: ['Mark as Done'], ordinaryFilter: ['Show Done'], active: ['Put on Hold', 'Snooze...', 'Mark as Done'], done: ['Return to Inbox', 'Put on Hold', 'Snooze...', 'Mark as Done'],
+			held: ['Return to Inbox', 'Snooze...', 'Mark as Done'], hidden: [], inboxFilter: ['Show Done'],
 		});
 	});
 
-	test('inbox rows have distinct dismiss and archive actions in the toolbar and context menu', () => {
+	test('inbox rows use the ordinary archive action in the toolbar and context menu', () => {
 		const { grouping, contextKeyService } = createMenu();
 		SessionItemInboxStateContext.bindTo(contextKeyService);
 		const actions = (menu: MenuId) => MenuRegistry.getMenuItems(menu)
@@ -385,24 +389,23 @@ suite('Sessions - View Menu', () => {
 		grouping.set(SessionsGrouping.Inbox);
 		const active = snapshot();
 		SessionItemInboxStateContext.bindTo(contextKeyService).set('done');
-		const dismissed = snapshot();
+		const acknowledged = snapshot();
 		const archivedContext = SessionIsArchivedContext.bindTo(contextKeyService);
 		archivedContext.set(true);
 		const archived = snapshot();
 		archivedContext.set(false);
 		ChatContextKeys.enabled.bindTo(contextKeyService).set(false);
-		const dismissAction = ['sessionsViewPane.inboxDone', 'Dismiss from Inbox', Codicon.mailRead];
-		const archiveAction = [ARCHIVE_SESSION_COMMAND_ID, 'Mark Session as Done', Codicon.check];
-		assert.deepStrictEqual({ ordinary, active, dismissed, archived, hidden: snapshot() }, {
-			ordinary: { toolbar: [], contextMenu: [] },
-			active: { toolbar: [dismissAction], contextMenu: [dismissAction, archiveAction] },
-			dismissed: { toolbar: [archiveAction], contextMenu: [archiveAction] },
+		const archiveAction = [ARCHIVE_SESSION_COMMAND_ID, 'Mark as Done', Codicon.check];
+		assert.deepStrictEqual({ ordinary, active, acknowledged, archived, hidden: snapshot() }, {
+			ordinary: { toolbar: [archiveAction], contextMenu: [archiveAction] },
+			active: { toolbar: [archiveAction], contextMenu: [archiveAction] },
+			acknowledged: { toolbar: [archiveAction], contextMenu: [archiveAction] },
 			archived: { toolbar: [], contextMenu: [] },
 			hidden: { toolbar: [], contextMenu: [] },
 		});
 	});
 
-	test('bulk inbox clearing avoids banners while other triage actions remain undoable', async () => {
+	test('bulk inbox triage remains undoable without archiving or closing sessions', async () => {
 		const sessions = ['first', 'second', 'archived'].map(id => buildTestSession({ id, title: id, isArchived: id === 'archived', isRead: false }).session);
 		const harness = createListHarness(store, sessions);
 		const model = store.add(harness.instantiationService.createInstance(SessionsListModelService));
@@ -415,11 +418,11 @@ suite('Sessions - View Menu', () => {
 		harness.instantiationService.stub(IViewsService, upcastPartial<IViewsService>({}), 'getViewWithId', () =>
 			upcastPartial<SessionsView>({ grouping: SessionsGrouping.Inbox, listNotification: upcastPartial<SessionsListNotification>({ show: notice => notices.push(notice) }) }));
 		const run = (id: string) => CommandsRegistry.getCommand(id)!.handler(harness.instantiationService, sessions);
-		const states = () => sessions.map(session => model.getInboxState(session)?.kind);
+		const states = () => sessions.map(session => {
+			assert.strictEqual(session.isRead.get(), false);
+			return model.getInboxState(session)?.kind;
+		});
 		model.setInboxState([sessions[0]], 'untilActivity');
-		await run('sessionsViewPane.inboxDone');
-		const done = states();
-		const clearNotices = notices.length;
 		await run('sessionsViewPane.inboxResume');
 		const resumed = states();
 		await notices[0].undo!();
@@ -427,16 +430,15 @@ suite('Sessions - View Menu', () => {
 		await run('sessionsViewPane.inboxHold');
 		const held = states();
 		await notices[1].undo!();
-		assert.deepStrictEqual({ done, clearNotices, resumed, restored, held, holdUndone: states(), archived: sessions.map(session => session.isArchived.get()), countdowns: notices.map(notice => notice.showCountdown), closed }, {
-			done: ['done', 'done', undefined], clearNotices: 0,
-			resumed: [undefined, undefined, undefined], restored: ['done', 'done', undefined],
-			held: ['hold', 'hold', undefined], holdUndone: ['done', 'done', undefined], archived: [false, false, true],
+		assert.deepStrictEqual({ resumed, restored, held, holdUndone: states(), archived: sessions.map(session => session.isArchived.get()), countdowns: notices.map(notice => notice.showCountdown), closed }, {
+			resumed: [undefined, undefined, undefined], restored: ['untilActivity', undefined, undefined],
+			held: ['hold', 'hold', undefined], holdUndone: ['untilActivity', undefined, undefined], archived: [false, false, true],
 			countdowns: [true, true],
-			closed: ['first', 'second'],
+			closed: [],
 		});
 	});
 
-	test('single-session inbox triage actions avoid Undo banners', async () => {
+	test('hold, resume, and snooze leave the session open and Inbox has no separate dismissal command', async () => {
 		const session = buildTestSession({ id: 'session', title: 'Session' }).session;
 		const harness = createListHarness(store, [session]);
 		const model = store.add(harness.instantiationService.createInstance(SessionsListModelService));
@@ -450,36 +452,93 @@ suite('Sessions - View Menu', () => {
 			upcastPartial<SessionsView>({ grouping: SessionsGrouping.Inbox, listNotification: upcastPartial<SessionsListNotification>({ show: notice => notices.push(notice) }) }));
 		harness.instantiationService.stub(IQuickInputService, upcastPartial<IQuickInputService>({}), 'pick', async (items: IQuickPickItem[]) => items[0]);
 		const counts: { notices: number; closed: number }[] = [];
-		for (const action of ['inboxHold', 'inboxResume', 'inboxSnooze', 'inboxDone']) {
+		for (const action of ['inboxHold', 'inboxResume', 'inboxSnooze']) {
 			await CommandsRegistry.getCommand(`sessionsViewPane.${action}`)!.handler(harness.instantiationService, session);
 			counts.push({ notices: notices.length, closed: closed.length });
 		}
-		assert.deepStrictEqual({ counts, closed, state: model.getInboxState(session)?.kind, archived: session.isArchived.get() }, {
-			counts: [{ notices: 0, closed: 0 }, { notices: 0, closed: 0 }, { notices: 0, closed: 0 }, { notices: 0, closed: 1 }],
-			closed: ['session'], state: 'done', archived: false,
+		assert.deepStrictEqual({ counts, closed, dismissal: CommandsRegistry.getCommand('sessionsViewPane.inboxDone'), archived: session.isArchived.get() }, {
+			counts: [{ notices: 0, closed: 0 }, { notices: 0, closed: 0 }, { notices: 0, closed: 0 }],
+			closed: [], dismissal: undefined, archived: false,
 		});
 	});
 
-	test('Clear from Inbox does not clear or close sessions in other grouping modes', async () => {
-		const session = buildTestSession({ id: 'session', title: 'Session' }).session;
-		const harness = createListHarness(store, [session]);
+	test('Inbox context actions acknowledge selected sessions without treating navigation as acknowledgement or breaking submenus', async () => {
+		const sessions = ['first', 'second'].map(id => buildTestSession({ id, title: id, isRead: false }).session);
+		const harness = createListHarness(store, sessions);
 		const model = store.add(harness.instantiationService.createInstance(SessionsListModelService));
 		harness.instantiationService.stub(ISessionsListModelService, model);
-		let closed = 0;
-		harness.instantiationService.stub(ISessionsService, upcastPartial<ISessionsService>({
-			closeSession: () => { closed++; },
+		const context = store.add(new ContextKeyService(harness.instantiationService.get(IConfigurationService)));
+		ChatContextKeys.enabled.bindTo(context).set(true);
+		SessionsViewGroupingContext.bindTo(context).set(SessionsGrouping.Inbox);
+		harness.instantiationService.stub(IContextKeyService, context);
+		harness.instantiationService.stub(IMenuService, store.add(harness.instantiationService.createInstance(MenuService)));
+		const submenuId = MenuId.for('sessions.test.inboxActionSubmenu');
+		store.add(MenuRegistry.appendMenuItem(SessionItemContextMenuId, {
+			command: { id: 'sessions.test.open', title: 'Open' }, group: 'navigation',
 		}));
-		let grouping = SessionsGrouping.Workspace;
-		const notices: ISessionsListNotice[] = [];
-		harness.instantiationService.stub(IViewsService, upcastPartial<IViewsService>({}), 'getViewWithId', () =>
-			upcastPartial<SessionsView>({ grouping, listNotification: upcastPartial<SessionsListNotification>({ show: notice => notices.push(notice) }) }));
-		const states: (string | undefined)[] = [];
-		for (grouping of [SessionsGrouping.Workspace, SessionsGrouping.Repository, SessionsGrouping.Environment, SessionsGrouping.Date]) {
-			await CommandsRegistry.getCommand('sessionsViewPane.inboxDone')!.handler(harness.instantiationService, session);
-			states.push(model.getInboxState(session)?.kind);
-		}
-		assert.deepStrictEqual({ states, closed, notices: notices.length }, {
-			states: [undefined, undefined, undefined, undefined], closed: 0, notices: 0,
+		store.add(MenuRegistry.appendMenuItem(SessionItemContextMenuId, {
+			submenu: submenuId, title: 'Session Actions', group: '4_manage',
+		}));
+		store.add(MenuRegistry.appendMenuItem(submenuId, {
+			command: { id: 'sessions.test.apply', title: 'Apply' },
+		}));
+		let shown: IContextMenuDelegate | undefined;
+		harness.instantiationService.stub(IContextMenuService, {
+			showContextMenu: (delegate: IContextMenuDelegate) => { shown = delegate; },
+		});
+		const list = store.add(harness.instantiationService.createInstance(TestSessionsList, harness.createContainer(), {
+			grouping: () => SessionsGrouping.Inbox, sorting: () => SessionsSorting.Created, onSessionOpen: () => { },
+		}));
+		list.layout(600, 400);
+		list.setSelectedItems(sessions.map(session => ({ session: session.resource })));
+		list.getItemRow({ session: sessions[0].resource })!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+		assert.ok(shown);
+		const actions = shown.getActions();
+		await shown.actionRunner!.run(actions.find(action => action.id === 'sessions.test.open')!, shown.getActionsContext?.());
+		const afterNavigation = sessions.map(session => model.getInboxState(session)?.kind);
+		const submenu = actions.find(action => action.label === 'Session Actions');
+		assert.ok(submenu instanceof SubmenuAction);
+		await shown.actionRunner!.run(submenu.actions[0], shown.getActionsContext?.());
+		await retry(async () => assert.deepStrictEqual(list.getVisibleSessions(), []), 10, 100);
+		assert.deepStrictEqual({ afterNavigation, states: sessions.map(session => model.getInboxState(session)?.kind), archived: sessions.map(session => session.isArchived.get()), read: sessions.map(session => session.isRead.get()) }, {
+			afterNavigation: [undefined, undefined], states: ['done', 'done'], archived: [false, false], read: [false, false],
+		});
+	});
+
+	test('inbox keeps the real archive toolbar target visible throughout onboarding', async () => {
+		const sessions = ['first', 'second'].map(id => buildTestSession({ id, title: id }).session);
+		const harness = createListHarness(store, sessions);
+		store.add(new SessionsArchiveActionsContribution(harness.instantiationService.get(IConfigurationService)));
+		harness.instantiationService.stub(ISessionsListModelService, store.add(harness.instantiationService.createInstance(SessionsListModelService)));
+		const context = store.add(new ContextKeyService(harness.instantiationService.get(IConfigurationService)));
+		ChatContextKeys.enabled.bindTo(context).set(true);
+		SessionsViewGroupingContext.bindTo(context).set(SessionsGrouping.Inbox);
+		harness.instantiationService.stub(IContextKeyService, context);
+		harness.instantiationService.stub(IMenuService, store.add(harness.instantiationService.createInstance(MenuService)));
+		const container = harness.createContainer();
+		const list = store.add(harness.instantiationService.createInstance(TestSessionsList, container, {
+			grouping: () => SessionsGrouping.Inbox, sorting: () => SessionsSorting.Created, onSessionOpen: () => { },
+		}));
+		list.layout(600, 400);
+		const outside = container.appendChild($('button'));
+		outside.focus();
+		const firstId = getSessionArchiveOnboardingTargetId(sessions[0]);
+		const secondId = getSessionArchiveOnboardingTargetId(sessions[1]);
+		assert.strictEqual(findOnboardingTarget(mainWindow, firstId), undefined);
+		const reveal = store.add(list.revealArchiveAction(sessions[0]));
+		list.clearFocus();
+		outside.focus();
+		await retry(async () => assert.strictEqual(findOnboardingTarget(mainWindow, reveal.targetId)?.checkVisibility(), true), 10, 100);
+		const during = {
+			visible: findOnboardingTarget(mainWindow, firstId)?.checkVisibility(),
+			unrelatedTarget: !!findOnboardingTarget(mainWindow, secondId),
+		};
+		list.update();
+		await retry(async () => assert.strictEqual(findOnboardingTarget(mainWindow, firstId)?.checkVisibility(), true), 10, 100);
+		reveal.dispose();
+		await retry(async () => assert.strictEqual(findOnboardingTarget(mainWindow, firstId), undefined), 10, 100);
+		assert.deepStrictEqual({ during, remainingClasses: container.querySelectorAll('.archive-onboarding').length }, {
+			during: { visible: true, unrelatedTarget: false }, remainingClasses: 0,
 		});
 	});
 
@@ -498,7 +557,7 @@ suite('Sessions - View Menu', () => {
 		const model = store.add(harness.instantiationService.createInstance(SessionsListModelService));
 		harness.instantiationService.stub(ISessionsListModelService, model);
 		const attention = new Map<string, IInboxSessionAttention>([[session.sessionId, { tab: InboxTab.ReadyToMerge, priority: InboxNotificationPriority.Later, notificationIds: [], isHistoricalCompletion: false }]]);
-		harness.instantiationService.stub(IInboxNotificationsService, upcastPartial<IInboxNotificationsService>({ sessionAttention: constObservable(attention) }));
+		harness.instantiationService.stub(ISessionAttentionService, upcastPartial<ISessionAttentionService>({ sessionAttention: constObservable(attention) }));
 		const run = async (target: ISession | ISession[] = session) => CommandsRegistry.getCommand('sessionsViewPane.inboxMergePullRequest')!.handler(harness.instantiationService, target);
 		await run();
 		await assert.rejects(run([session, session]), /no longer available/);
@@ -515,14 +574,50 @@ suite('Sessions - View Menu', () => {
 		grouping.set(SessionsGrouping.Inbox);
 		SessionItemCanMergePullRequestContext.bindTo(contextKeyService).set(true);
 		const multiple = SessionItemIsMultiSelectionContext.bindTo(contextKeyService);
-		const snapshot = () => MenuRegistry.getMenuItems(Menus.SessionItemToolbar).filter(isIMenuItem)
-			.filter(item => item.command.id === 'sessionsViewPane.inboxMergePullRequest' && contextKeyService.contextMatchesRules(item.when))
-			.map(item => contextKeyService.contextMatchesRules(item.command.precondition));
+		const snapshot = () => [Menus.SessionItemToolbar, SessionItemContextMenuId].flatMap(id =>
+			MenuRegistry.getMenuItems(id).filter(isIMenuItem)
+				.filter(item => item.command.id === 'sessionsViewPane.inboxMergePullRequest' && contextKeyService.contextMatchesRules(item.when))
+				.map(item => ({ group: item.group, enabled: contextKeyService.contextMatchesRules(item.command.precondition) })));
 		const available = snapshot();
 		multiple.set(true);
 		const multi = snapshot();
 		ChatContextKeys.enabled.bindTo(contextKeyService).set(false);
-		assert.deepStrictEqual({ available, multi, hidden: snapshot() }, { available: [true], multi: [false], hidden: [] });
+		assert.deepStrictEqual({ available, multi, hidden: snapshot() }, {
+			available: [{ group: 'navigation', enabled: true }, { group: '1_state', enabled: true }],
+			multi: [{ group: 'navigation', enabled: false }, { group: '1_state', enabled: false }], hidden: [],
+		});
+	});
+
+	test('inbox merge rejects local, resource-only, disabled, running and ambiguous operations', () => {
+		const built = buildTestSession({ id: 'merge', title: 'Merge', workspace: 'Project', repository: 'owner/repo', pullRequest: { number: 1, title: 'PR' } });
+		const merge: ISessionChangesetOperation = { id: 'pr-merge', label: 'Merge', scopes: [SessionChangesetOperationScope.Changeset], status: SessionChangesetOperationStatus.Idle };
+		const operations = observableValue<readonly ISessionChangesetOperation[]>('operations', []);
+		const enabled = observableValue('enabled', true);
+		const changeset = upcastPartial<ISessionChangeset>({ isEnabled: enabled, operations });
+		const session: ISession = { ...built.session, mainChat: constObservable({ ...built.mainChat.chat, changesets: constObservable([changeset]) }) };
+		const rejected = [
+			[{ ...merge, id: 'merge' }],
+			[{ ...merge, scopes: [SessionChangesetOperationScope.Resource] }],
+			[{ ...merge, status: SessionChangesetOperationStatus.Disabled }],
+			[{ ...merge, status: SessionChangesetOperationStatus.Running }],
+			[merge, merge],
+		].map(candidates => {
+			operations.set(candidates, undefined);
+			return getInboxPullRequestMergeOperation(session);
+		});
+		operations.set([merge], undefined);
+		enabled.set(false, undefined);
+		rejected.push(getInboxPullRequestMergeOperation(session));
+		enabled.set(true, undefined);
+		rejected.push(getInboxPullRequestMergeOperation({ ...session, workspace: constObservable(undefined) }));
+		const workspace = session.workspace.get()!;
+		const other = buildTestSession({ id: 'other', title: 'Other', workspace: 'Other', repository: 'owner/repo', pullRequest: { number: 2, title: 'Other PR' } }).session.workspace.get()!;
+		rejected.push(getInboxPullRequestMergeOperation({
+			...session, workspace: constObservable({ ...workspace, folders: [...workspace.folders, ...other.folders] }),
+		}));
+		assert.deepStrictEqual({ rejected, available: getInboxPullRequestMergeOperation(session) }, {
+			rejected: Array(8).fill(undefined), available: { changeset, operation: merge },
+		});
 	});
 
 	test('inbox merge toolbar follows actual selection and ignores unrelated selected rows', async () => {
@@ -536,7 +631,7 @@ suite('Sessions - View Menu', () => {
 		const harness = createListHarness(store, [session, ...others]);
 		harness.instantiationService.stub(ISessionsListModelService, store.add(harness.instantiationService.createInstance(SessionsListModelService)));
 		const attention = new Map<string, IInboxSessionAttention>([[session.sessionId, { tab: InboxTab.ReadyToMerge, priority: InboxNotificationPriority.Later, notificationIds: [], isHistoricalCompletion: false }]]);
-		harness.instantiationService.stub(IInboxNotificationsService, upcastPartial<IInboxNotificationsService>({
+		harness.instantiationService.stub(ISessionAttentionService, upcastPartial<ISessionAttentionService>({
 			sessionAttention: constObservable(attention), acquireSessionAttention: () => toDisposable(() => { }),
 		}));
 		const context = store.add(new ContextKeyService(harness.instantiationService.get(IConfigurationService)));
