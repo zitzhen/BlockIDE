@@ -49,6 +49,7 @@ import { buildTestSession } from '../../../../../workbench/contrib/sessions/test
 import { TestSessionsList } from '../../../../../workbench/contrib/sessions/test/browser/views/testSessionsList.js';
 import { SessionItemCanMergePullRequestContext, SessionItemContextMenuId, SessionItemInboxStateContext, SessionsGrouping, SessionsList, SessionsSorting } from '../../../../../workbench/contrib/sessions/browser/views/sessionsList.js';
 import { ISessionsListModelService, SessionsListModelService } from '../../../../../workbench/contrib/sessions/browser/sessionsListModelService.js';
+import { ISessionsService } from '../../../../../workbench/contrib/sessions/browser/sessionsService.js';
 import { SessionsListFilters } from '../../../../../workbench/contrib/sessions/browser/views/sessionsListFilters.js';
 import { SessionsInboxScope } from '../../../../../workbench/contrib/sessions/browser/views/sessionsInboxScope.js';
 import { ISessionsListNotice, SessionsListNotification } from '../../../../../workbench/contrib/sessions/browser/views/sessionsListNotification.js';
@@ -406,6 +407,10 @@ suite('Sessions - View Menu', () => {
 		const harness = createListHarness(store, sessions);
 		const model = store.add(harness.instantiationService.createInstance(SessionsListModelService));
 		harness.instantiationService.stub(ISessionsListModelService, model);
+		const closed: string[] = [];
+		harness.instantiationService.stub(ISessionsService, upcastPartial<ISessionsService>({
+			closeSession: session => { closed.push(session!.sessionId); },
+		}));
 		const notices: ISessionsListNotice[] = [];
 		harness.instantiationService.stub(IViewsService, upcastPartial<IViewsService>({}), 'getViewWithId', () =>
 			upcastPartial<SessionsView>({ listNotification: upcastPartial<SessionsListNotification>({ show: notice => notices.push(notice) }) }));
@@ -422,11 +427,12 @@ suite('Sessions - View Menu', () => {
 		await run('sessionsViewPane.inboxHold');
 		const held = states();
 		await notices[1].undo!();
-		assert.deepStrictEqual({ done, clearNotices, resumed, restored, held, holdUndone: states(), archived: sessions.map(session => session.isArchived.get()), countdowns: notices.map(notice => notice.showCountdown) }, {
+		assert.deepStrictEqual({ done, clearNotices, resumed, restored, held, holdUndone: states(), archived: sessions.map(session => session.isArchived.get()), countdowns: notices.map(notice => notice.showCountdown), closed }, {
 			done: ['done', 'done', undefined], clearNotices: 0,
 			resumed: [undefined, undefined, undefined], restored: ['done', 'done', undefined],
 			held: ['hold', 'hold', undefined], holdUndone: ['done', 'done', undefined], archived: [false, false, true],
 			countdowns: [true, true],
+			closed: ['first', 'second'],
 		});
 	});
 
@@ -435,16 +441,23 @@ suite('Sessions - View Menu', () => {
 		const harness = createListHarness(store, [session]);
 		const model = store.add(harness.instantiationService.createInstance(SessionsListModelService));
 		harness.instantiationService.stub(ISessionsListModelService, model);
+		const closed: string[] = [];
+		harness.instantiationService.stub(ISessionsService, upcastPartial<ISessionsService>({
+			closeSession: session => { closed.push(session!.sessionId); },
+		}));
 		const notices: ISessionsListNotice[] = [];
 		harness.instantiationService.stub(IViewsService, upcastPartial<IViewsService>({}), 'getViewWithId', () =>
 			upcastPartial<SessionsView>({ listNotification: upcastPartial<SessionsListNotification>({ show: notice => notices.push(notice) }) }));
 		harness.instantiationService.stub(IQuickInputService, upcastPartial<IQuickInputService>({}), 'pick', async (items: IQuickPickItem[]) => items[0]);
-		const counts: number[] = [];
+		const counts: { notices: number; closed: number }[] = [];
 		for (const action of ['inboxHold', 'inboxResume', 'inboxSnooze', 'inboxDone']) {
 			await CommandsRegistry.getCommand(`sessionsViewPane.${action}`)!.handler(harness.instantiationService, session);
-			counts.push(notices.length);
+			counts.push({ notices: notices.length, closed: closed.length });
 		}
-		assert.deepStrictEqual({ counts, state: model.getInboxState(session)?.kind, archived: session.isArchived.get() }, { counts: [0, 0, 0, 0], state: 'done', archived: false });
+		assert.deepStrictEqual({ counts, closed, state: model.getInboxState(session)?.kind, archived: session.isArchived.get() }, {
+			counts: [{ notices: 0, closed: 0 }, { notices: 0, closed: 0 }, { notices: 0, closed: 0 }, { notices: 0, closed: 1 }],
+			closed: ['session'], state: 'done', archived: false,
+		});
 	});
 
 	test('inbox merge uses only the available provider operation and rejects stale or multiple targets', async () => {
