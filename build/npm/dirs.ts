@@ -47,6 +47,7 @@ export const workspaceMembers = [
 	'extensions/microsoft-authentication',
 	'extensions/minecraft-workbench',
 	'extensions/notebook-renderers',
+	'extensions/pdf-preview',
 	'extensions/references-view',
 	'extensions/search-result',
 	'extensions/simple-browser',
