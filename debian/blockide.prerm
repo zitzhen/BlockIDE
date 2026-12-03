@@ -1,0 +1,21 @@
+#!/bin/sh
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License. See License.txt in the project root for license information.
+#
+# prerm for BlockIDE. Only the alternatives registration is undone here; the
+# files themselves are removed by dpkg after the package's files are gone, so
+# postrm does the rest.
+
+set -e
+
+APP_NAME=blockide
+
+case "$1" in
+	remove|upgrade|deconfigure)
+		if command -v update-alternatives >/dev/null 2>&1; then
+			update-alternatives --remove editor "/usr/bin/$APP_NAME" || true
+		fi
+		;;
+esac
+
+exit 0

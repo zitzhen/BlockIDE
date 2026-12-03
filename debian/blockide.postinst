@@ -1,0 +1,42 @@
+#!/bin/sh
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License. See License.txt in the project root for license information.
+#
+# postinst for BlockIDE.
+#
+# /usr/bin/blockide is a symlink shipped in the package itself (see
+# debian/blockide.links), so dpkg owns it and there is nothing to create here.
+# What is left: the /usr/bin/editor alternative and the desktop/MIME caches.
+#
+# Deliberately absent, compared with the upstream VS Code package: no apt
+# repository is configured, no signing key is installed and no debconf questions
+# are asked. This package ships as a plain .deb and must not reconfigure apt.
+
+set -e
+
+APP_NAME=blockide
+APP_PREFIX=/usr/share/blockide
+
+# Priority 0 never wins in auto mode, so this does not steal the default editor
+# from a terminal editor.
+if [ -x "$APP_PREFIX/bin/$APP_NAME" ]; then
+	update-alternatives --install /usr/bin/editor editor "/usr/bin/$APP_NAME" 0
+fi
+
+# shared-mime-info and desktop-file-utils refresh these through dpkg triggers
+# when installed; the explicit calls only matter when they are not.
+if command -v update-desktop-database >/dev/null 2>&1; then
+	update-desktop-database -q /usr/share/applications || true
+fi
+
+if command -v update-mime-database >/dev/null 2>&1; then
+	update-mime-database /usr/share/mime || true
+fi
+
+# The Chromium sandbox helper must be setuid root. dpkg restores the mode from
+# the archive, so this only repairs trees that were unpacked by hand.
+if [ -f "$APP_PREFIX/chrome-sandbox" ]; then
+	chmod 4755 "$APP_PREFIX/chrome-sandbox" || true
+fi
+
+exit 0

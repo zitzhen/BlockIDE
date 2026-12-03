@@ -1,0 +1,211 @@
+#!/usr/bin/make -f
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License. See License.txt in the project root for license information.
+#
+# Debian packaging for BlockIDE.
+#
+# The application tree that ends up in /usr/share/blockide comes from one of two
+# places:
+#
+#   reuse  ../VSCode-linux-<arch> already exists (and, when it carries a
+#          product.json, matches the version in debian/changelog) -> installed
+#          as-is. This is the fast path, and the one CI uses.
+#   build  otherwise the same gulp pipeline CI runs is executed here
+#          (`gulp core-ci`, then `gulp vscode-linux-<arch>-min`). That needs
+#          node + pnpm and network access for Electron and the extensions.
+#
+# Overrides:
+#   BLOCKIDE_APP_DIR=/path/VSCode-linux-x64   use that tree, never build
+#   BLOCKIDE_SKIP_BUILD=1                     never build; fail if no usable tree
+#   BLOCKIDE_ELECTRON_MIRROR=<url>            exported as ELECTRON_MIRROR
+#
+# Build a binary package with `dpkg-buildpackage -b`; see debian/README.Debian
+# for why a full source upload is not what you want from this tree.
+
+PKG     := blockide
+DESTDIR := debian/$(PKG)
+
+# Identity mirrored from product.json. The defaults below are only used when
+# product.json cannot be read, so renaming the product rarely needs an edit here.
+APP_NAME       := blockide
+APP_NAME_LONG  := BlockIDE
+APP_NAME_SHORT := BlockIDE
+DESKTOP_NAME   := com.blockide.BlockIDE
+ICON_NAME      := blockide
+URL_PROTOCOL   := blockide
+LICENSE_NAME   := MIT
+
+# Extract a top-level string field from product.json. Runs at parse time and is
+# only ever called a handful of times.
+pjson = $(shell sed -n 's/.*"$(1)"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' product.json 2>/dev/null | head -n 1)
+
+APP_NAME       := $(if $(call pjson,applicationName),$(call pjson,applicationName),$(APP_NAME))
+APP_NAME_LONG  := $(if $(call pjson,nameLong),$(call pjson,nameLong),$(APP_NAME_LONG))
+APP_NAME_SHORT := $(if $(call pjson,nameShort),$(call pjson,nameShort),$(APP_NAME_SHORT))
+DESKTOP_NAME   := $(if $(call pjson,linuxDesktopName),$(call pjson,linuxDesktopName),$(DESKTOP_NAME))
+ICON_NAME      := $(if $(call pjson,linuxIconName),$(call pjson,linuxIconName),$(ICON_NAME))
+URL_PROTOCOL   := $(if $(call pjson,urlProtocol),$(call pjson,urlProtocol),$(URL_PROTOCOL))
+LICENSE_NAME   := $(if $(call pjson,licenseName),$(call pjson,licenseName),$(LICENSE_NAME))
+
+# Expanded lazily-ish: must come after APP_NAME above.
+APP_PREFIX := usr/share/$(APP_NAME)
+
+# gulp spells the architecture differently from dpkg.
+GULP_ARCH := $(patsubst amd64,x64,$(DEB_HOST_ARCH))
+
+# gulp writes the packaged tree next to the repository root.
+APP_DIR := $(if $(BLOCKIDE_APP_DIR),$(BLOCKIDE_APP_DIR),$(CURDIR)/../VSCode-linux-$(GULP_ARCH))
+
+# Upstream version from debian/changelog, used to spot a stale prebuilt tree.
+# Only a trailing numeric Debian revision is stripped, so 1.0.4-beta survives.
+PKG_VERSION := $(shell dpkg-parsechangelog -S Version 2>/dev/null | sed -E 's/-[0-9]+$$//')
+
+# @@PLACEHOLDER@@ substitutions shared by the text resources below. Not named
+# `subst`, which is also a GNU make builtin function. @@NAME@@ is kept out of the
+# common set because the AppStream template means something different by it.
+RENDER_COMMON := -e 's|@@NAME_LONG@@|$(APP_NAME_LONG)|g' \
+                 -e 's|@@NAME_SHORT@@|$(APP_NAME_SHORT)|g' \
+                 -e 's|@@DESKTOP_NAME@@|$(DESKTOP_NAME)|g' \
+                 -e 's|@@EXEC@@|/usr/share/$(APP_NAME)/$(APP_NAME)|g' \
+                 -e 's|@@ICON@@|$(ICON_NAME)|g' \
+                 -e 's|@@URLPROTOCOL@@|$(URL_PROTOCOL)|g' \
+                 -e 's|@@LICENSE@@|$(LICENSE_NAME)|g' \
+                 -e 's|@@APPNAME@@|$(APP_NAME)|g' \
+                 -e 's|@@NAME@@|$(APP_NAME)|g'
+
+%:
+	dh $@
+
+# The tree is not built by autotools/cmake/meson; a plain configure call would
+# only discover that there is no Makefile, so skip it outright.
+override_dh_auto_configure:
+
+override_dh_auto_build:
+	@set -e; \
+	if [ -n "$(BLOCKIDE_APP_DIR)" ]; then \
+		echo "dh_auto_build: using BLOCKIDE_APP_DIR=$(BLOCKIDE_APP_DIR)"; \
+		exit 0; \
+	fi; \
+	need_build=0; \
+	if [ ! -x "$(APP_DIR)/$(APP_NAME)" ]; then \
+		echo "dh_auto_build: no packaged tree at $(APP_DIR); the full gulp build will run"; \
+		need_build=1; \
+	else \
+		built=$$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$(APP_DIR)/product.json" 2>/dev/null | head -n 1); \
+		if [ -n "$$built" ] && [ -n "$(PKG_VERSION)" ] && [ "$$built" != "$(PKG_VERSION)" ]; then \
+			echo "dh_auto_build: $(APP_DIR) holds $$built but this package is $(PKG_VERSION); rebuilding"; \
+			need_build=1; \
+		fi; \
+	fi; \
+	if [ "$$need_build" = 0 ]; then \
+		echo "dh_auto_build: reusing $(APP_DIR)"; \
+		exit 0; \
+	fi; \
+	if [ -n "$(BLOCKIDE_SKIP_BUILD)" ]; then \
+		echo "dh_auto_build: BLOCKIDE_SKIP_BUILD is set, but $(APP_DIR) is missing or stale." >&2; \
+		echo "  Produce it first with:" >&2; \
+		echo "    pnpm run gulp core-ci" >&2; \
+		echo "    pnpm run gulp vscode-linux-$(GULP_ARCH)-min" >&2; \
+		echo "  or point BLOCKIDE_APP_DIR at an existing tree." >&2; \
+		exit 1; \
+	fi; \
+	for tool in node pnpm; do \
+		command -v $$tool >/dev/null 2>&1 || { \
+			echo "dh_auto_build: $$tool is required to build the application tree." >&2; \
+			echo "  Install Node.js $$(cat .nvmrc 2>/dev/null) and pnpm, or set BLOCKIDE_APP_DIR." >&2; \
+			exit 1; }; \
+	done; \
+	if [ -n "$(BLOCKIDE_ELECTRON_MIRROR)" ]; then export ELECTRON_MIRROR="$(BLOCKIDE_ELECTRON_MIRROR)"; fi; \
+	export VSCODE_QUALITY=$${VSCODE_QUALITY:-stable}; \
+	if [ ! -d node_modules/.pnpm ]; then \
+		echo "dh_auto_build: installing dependencies"; \
+		pnpm install --frozen-lockfile; \
+	fi; \
+	echo "dh_auto_build: compiling (gulp core-ci)"; \
+	pnpm run gulp core-ci; \
+	echo "dh_auto_build: packaging (gulp vscode-linux-$(GULP_ARCH)-min)"; \
+	pnpm run gulp vscode-linux-$(GULP_ARCH)-min; \
+	test -x "$(APP_DIR)/$(APP_NAME)" || { \
+		echo "dh_auto_build: the gulp build did not produce $(APP_DIR)/$(APP_NAME)" >&2; \
+		exit 1; }
+
+# There is no upstream test suite that can run against packaging alone.
+override_dh_auto_test:
+
+# Each recipe line is its own shell invocation and make aborts on the first one
+# that fails, which keeps the steps readable and independently diagnosable.
+# Sequential lines (rather than prerequisites) are deliberate: debhelper passes
+# -j through from DEB_BUILD_OPTIONS, and these steps write into the same tree
+# and must stay ordered. Comments stay at makefile level because a `#` inside a
+# continued shell line behaves differently across shells.
+
+override_dh_auto_install:
+	test -x "$(APP_DIR)/$(APP_NAME)" || { \
+		echo "install: $(APP_DIR)/$(APP_NAME) is missing; the build step did not produce a usable tree." >&2; \
+		exit 1; }
+	install -d "$(DESTDIR)/$(APP_PREFIX)"
+	cp -a "$(APP_DIR)/." "$(DESTDIR)/$(APP_PREFIX)/"
+	find "$(DESTDIR)/$(APP_PREFIX)" -name '*.map' -type f -delete
+	find "$(DESTDIR)/$(APP_PREFIX)" -name '.DS_Store' -type f -delete
+
+# Desktop entries point Exec at the real binary rather than at /usr/bin/blockide.
+# That mirrors what upstream ships and keeps the entry working during an upgrade,
+# when the symlink is briefly absent.
+	install -d "$(DESTDIR)/usr/share/applications"
+	sed $(RENDER_COMMON) resources/linux/code.desktop \
+		> "$(DESTDIR)/usr/share/applications/$(DESKTOP_NAME).desktop"
+	sed $(RENDER_COMMON) resources/linux/code-url-handler.desktop \
+		> "$(DESTDIR)/usr/share/applications/$(DESKTOP_NAME).UrlHandler.desktop"
+
+# usr/share/appdata is deprecated; AppStream reads usr/share/metainfo.
+	install -d "$(DESTDIR)/usr/share/metainfo"
+	install -m644 debian/blockide.appdata.xml \
+		"$(DESTDIR)/usr/share/metainfo/$(DESKTOP_NAME).appdata.xml"
+	install -d "$(DESTDIR)/usr/share/mime/packages"
+	sed $(RENDER_COMMON) resources/linux/code-workspace.xml \
+		> "$(DESTDIR)/usr/share/mime/packages/$(APP_NAME)-workspace.xml"
+	install -d "$(DESTDIR)/usr/share/pixmaps"
+	install -m644 resources/linux/code.png "$(DESTDIR)/usr/share/pixmaps/$(ICON_NAME).png"
+
+# bash completion goes to completions/, zsh to vendor-completions/ because Debian
+# puts third-party zsh functions there rather than in site-functions/.
+	install -d "$(DESTDIR)/usr/share/bash-completion/completions"
+	sed $(RENDER_COMMON) resources/completions/bash/code \
+		> "$(DESTDIR)/usr/share/bash-completion/completions/$(APP_NAME)"
+	install -d "$(DESTDIR)/usr/share/zsh/vendor-completions"
+	sed $(RENDER_COMMON) resources/completions/zsh/_code \
+		> "$(DESTDIR)/usr/share/zsh/vendor-completions/_$(APP_NAME)"
+
+# The Chromium sandbox helper has to stay setuid root, but dh_fixperms strips
+# both setuid and setgid bits from every file, so restore it afterwards.
+override_dh_fixperms:
+	dh_fixperms
+	chmod 4755 "$(DESTDIR)/$(APP_PREFIX)/chrome-sandbox"
+
+# Electron and the shared objects it bundles are not system libraries: there is
+# nothing to register in a shlibs file and nothing to resolve against them.
+override_dh_makeshlibs:
+
+override_dh_shlibdeps:
+
+# The tree arrives pre-stripped from Electron and there is no useful debug symbol
+# package to produce. Stripping again costs minutes and can break the Electron
+# binary. dh_strip_nondeterminism still ran earlier in the sequence.
+override_dh_strip:
+
+override_dh_dwz:
+
+# xz at the default level keeps a ~300 MB payload reasonable without paying for
+# the build time of -9e.
+override_dh_builddeb:
+	dh_builddeb -- -Zxz
+
+override_dh_auto_clean:
+	dh_auto_clean
+	rm -f debian/$(PKG).substvars debian/files
+
+.PHONY: override_dh_auto_configure override_dh_auto_build override_dh_auto_test \
+	override_dh_auto_install \
+	override_dh_fixperms override_dh_makeshlibs \
+	override_dh_shlibdeps override_dh_strip override_dh_dwz \
+	override_dh_builddeb override_dh_auto_clean

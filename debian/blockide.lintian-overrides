@@ -1,0 +1,3 @@
+# The Chromium sandbox helper has to be setuid root to work at all; every
+# Chromium-based Debian package ships it this way.
+blockide: elevated-privileges 4755 root/root [usr/share/blockide/chrome-sandbox]

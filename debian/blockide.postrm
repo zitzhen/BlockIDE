@@ -1,0 +1,18 @@
+#!/bin/sh
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License. See License.txt in the project root for license information.
+#
+# postrm for BlockIDE. Runs after dpkg removed the package's files, so the
+# /usr/bin/blockide symlink is already gone; only the caches need a refresh.
+
+set -e
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+	update-desktop-database -q /usr/share/applications || true
+fi
+
+if command -v update-mime-database >/dev/null 2>&1; then
+	update-mime-database /usr/share/mime || true
+fi
+
+exit 0

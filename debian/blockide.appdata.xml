@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  AppStream metadata for the Debian package.
+
+  This is deliberately a separate file rather than a rendering of
+  resources/linux/code.appdata.xml: that upstream template still describes
+  Visual Studio Code and links to code.visualstudio.com, both of which are wrong
+  for BlockIDE. Fixing it there would also change what the gulp deb/rpm builds
+  ship, so the correction lives with the packaging instead.
+
+  The component id must be a reverse-DNS name and must match the installed
+  desktop file, which is com.blockide.BlockIDE.desktop.
+-->
+<component type="desktop">
+	<id>com.blockide.BlockIDE.desktop</id>
+	<metadata_license>MIT</metadata_license>
+	<project_license>MIT</project_license>
+	<name>BlockIDE</name>
+	<summary>Minecraft-focused IDE built on Code - OSS</summary>
+	<developer id="io.github.zitzhen">
+		<name>ZIT Studio</name>
+	</developer>
+	<url type="homepage">https://github.com/zitzhen/BlockIDE</url>
+	<url type="bugtracker">https://github.com/zitzhen/BlockIDE/issues</url>
+	<description>
+		<p>
+			BlockIDE keeps the editing, navigation, debugging and extension model of
+			Visual Studio Code and adds first-class Minecraft tooling: a Minecraft Java
+			Edition launcher, a mod development workspace and a server manager, all
+			bundled in.
+		</p>
+		<p>Features:</p>
+		<ul>
+			<li>Launch and manage Minecraft Java Edition instances</li>
+			<li>Set up and debug mods with the bundled Minecraft Workbench extension</li>
+			<li>Run and configure Minecraft servers from the IDE</li>
+			<li>Install extensions from the Open VSX registry</li>
+		</ul>
+	</description>
+	<categories>
+		<category>Development</category>
+		<category>IDE</category>
+		<category>Game</category>
+	</categories>
+	<content_rating type="oars-1.1"/>
+	<launchable type="desktop-id">com.blockide.BlockIDE.desktop</launchable>
+	<provides>
+		<binary>blockide</binary>
+	</provides>
+</component>

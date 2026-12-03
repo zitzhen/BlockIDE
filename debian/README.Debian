@@ -1,0 +1,51 @@
+BlockIDE for Debian
+===================
+
+Building
+--------
+
+Only a binary package is produced. A full source upload would tar up the entire
+repository (including node_modules and the build output), which is not wanted
+here, so always pass -b:
+
+    dpkg-buildpackage -us -uc -b
+
+The version in debian/changelog is 1.0.4-1 while package.json says 1.0.4: the
+Debian revision tracks packaging-only changes, so a packaging fix does not need
+an upstream version bump.
+
+The application tree in /usr/share/blockide is taken from ../VSCode-linux-<arch>
+when that directory already contains a usable build, and produced by the regular
+gulp pipeline otherwise:
+
+    pnpm run gulp core-ci
+    pnpm run gulp vscode-linux-x64-min
+    dpkg-buildpackage -us -uc -b
+
+Because the second command writes outside the source tree, a build made in a
+read-only or pristine checkout has to either pass BLOCKIDE_APP_DIR or let the
+rules run the build itself. Useful overrides:
+
+    BLOCKIDE_APP_DIR=/path/to/VSCode-linux-x64   use that tree, never build
+    BLOCKIDE_SKIP_BUILD=1                        fail instead of building
+    BLOCKIDE_ELECTRON_MIRROR=<url>               mirror for the Electron download
+
+Building from scratch needs node (see .nvmrc), pnpm, and network access.
+
+Installing outside dpkg
+-----------------------
+
+The package registers /usr/bin/blockide as a symlink into /usr/share/blockide and
+adds it as a priority-0 alternative for /usr/bin/editor. Nothing else on the
+system is modified: unlike the upstream VS Code .deb, no apt repository and no
+signing key are installed, and there are no debconf questions.
+
+Uninstalling
+------------
+
+    apt remove blockide
+
+This removes /usr/bin/blockide. Configuration is written to ~/.blockide, which is
+per-user and deliberately left in place.
+
+-- Oliver Lin <oliver@liuxiaozhen.dev>

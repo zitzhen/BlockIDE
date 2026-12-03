@@ -1,0 +1,74 @@
+.TH BLOCKIDE 1 "2026-12-04" "BlockIDE 1.0.4" "User Commands"
+.SH NAME
+blockide \- Minecraft-focused IDE built on Code \- OSS
+.SH SYNOPSIS
+.B blockide
+.RI [ options ]
+.RI [ paths ...]
+.SH DESCRIPTION
+.B BlockIDE
+keeps the editing, navigation, debugging and extension model of Visual Studio
+Code and adds first-class Minecraft tooling: a Minecraft Java Edition launcher,
+a mod development workspace and a server manager, all bundled in.
+.PP
+When given file or directory paths, they are opened in a window. With no
+arguments a new empty window is started, reusing an existing instance when one
+is already running for the same user data directory.
+.PP
+The full set of supported options is large and identical to the upstream editor;
+run
+.B blockide \-\-help
+for the authoritative list.
+.SH OPTIONS
+.TP
+.BR \-n ", " \-\-new\-window
+Force opening a new window instead of reusing an existing one.
+.TP
+.BR \-r ", " \-\-reuse\-window
+Force opening in an already open window.
+.TP
+.BR \-w ", " \-\-wait
+Wait for the opened files to be closed before returning.
+.TP
+.BR \-g ", " \-\-goto " \fIfile:line[:column]\fR"
+Open \fIfile\fR at the given position.
+.TP
+.B \-\-user\-data\-dir \fIdir\fR
+Use \fIdir\fR for user data instead of the default
+.IR ~/.blockide .
+.TP
+.B \-\-extensions\-dir \fIdir\fR
+Install and load extensions from \fIdir\fR instead of the default location.
+.TP
+.BR \-\-list\-extensions
+List the installed extensions and exit.
+.TP
+.B \-\-install\-extension \fIext\fR
+Install the given extension identifier or VSIX path.
+.TP
+.BR \-v ", " \-\-version
+Print the version and exit.
+.TP
+.BR \-h ", " \-\-help
+Print usage and exit.
+.SH FILES
+.TP
+.I ~/.blockide
+Per-user settings, extensions and logs. Left in place when the package is
+removed.
+.TP
+.I /usr/share/blockide
+The application tree, including the bundled extensions.
+.SH NOTES
+Unlike the upstream Visual Studio Code package, installing BlockIDE does not add
+an apt repository, does not install a signing key and asks no questions through
+debconf. It registers
+.I /usr/bin/blockide
+and a priority-0 alternative for
+.IR /usr/bin/editor .
+.SH SEE ALSO
+.BR editor (1),
+.BR update\-alternatives (8)
+.SH AUTHOR
+ZIT Studio. BlockIDE is built on Code \- OSS, developed by Microsoft and the
+community.

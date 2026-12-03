@@ -1,0 +1,12 @@
+blockide (1.0.4-1) unstable; urgency=medium
+
+  * Initial Debian packaging.
+  * Builds a native Debian binary package from the BlockIDE source tree,
+    reusing a prebuilt VSCode-linux-<arch> tree when one is present and
+    falling back to the full gulp packaging pipeline when it is not.
+  * Installs the application under /usr/share/blockide with a /usr/bin/blockide
+    symlink, plus desktop entries, AppStream metadata, workspace MIME type and
+    bash/zsh completion.
+  * Registers blockide as a low-priority alternative for /usr/bin/editor.
+
+ -- Oliver Lin <oliver@liuxiaozhen.dev>  Fri, 04 Dec 2026 02:08:00 +0800
