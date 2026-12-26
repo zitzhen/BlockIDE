@@ -50,8 +50,9 @@ LICENSE_NAME   := $(if $(call pjson,licenseName),$(call pjson,licenseName),$(LIC
 # Expanded lazily-ish: must come after APP_NAME above.
 APP_PREFIX := usr/share/$(APP_NAME)
 
-# gulp spells the architecture differently from dpkg.
+# gulp and nodejs.org spell the architecture differently from dpkg.
 GULP_ARCH := $(patsubst amd64,x64,$(DEB_HOST_ARCH))
+NODE_ARCH := $(patsubst armhf,armv7l,$(GULP_ARCH))
 
 # gulp writes the packaged tree next to the repository root.
 APP_DIR := $(if $(BLOCKIDE_APP_DIR),$(BLOCKIDE_APP_DIR),$(CURDIR)/../VSCode-linux-$(GULP_ARCH))
@@ -109,17 +110,41 @@ override_dh_auto_build:
 		echo "  or point BLOCKIDE_APP_DIR at an existing tree." >&2; \
 		exit 1; \
 	fi; \
-	for tool in node pnpm; do \
-		command -v $$tool >/dev/null 2>&1 || { \
-			echo "dh_auto_build: $$tool is required to build the application tree." >&2; \
-			echo "  Install Node.js $$(cat .nvmrc 2>/dev/null) and pnpm, or set BLOCKIDE_APP_DIR." >&2; \
-			exit 1; }; \
-	done; \
+	if [ -d .git ] && [ -f .gitmodules ] && [ ! -f extensions/minecraft-workbench/package.json ]; then \
+		echo "dh_auto_build: initializing git submodules"; \
+		git submodule update --init --recursive --depth 1 || git submodule update --init --recursive; \
+	fi; \
+	tools_dir="$(CURDIR)/debian/.tools"; \
+	if [ -d "$$tools_dir/node/bin" ]; then export PATH="$$tools_dir/node/bin:$$PATH"; fi; \
+	if [ -d "$$tools_dir/pnpm/node_modules/.bin" ]; then export PATH="$$tools_dir/pnpm/node_modules/.bin:$$PATH"; fi; \
+	req_node=$$(tr -d '[:space:]' < .nvmrc 2>/dev/null || true); \
+	cur_node=$$(node -v 2>/dev/null | sed 's/^v//' || true); \
+	if [ -n "$$req_node" ]; then \
+		req_major=$${req_node%%.*}; \
+		cur_major=$${cur_node%%.*}; \
+		if [ -z "$$cur_node" ] || [ "$$cur_major" != "$$req_major" ] || ! dpkg --compare-versions "$$cur_node" ge "$$req_node"; then \
+			echo "dh_auto_build: bootstrapping Node.js $$req_node ($(NODE_ARCH))"; \
+			rm -rf "$$tools_dir/node"; \
+			mkdir -p "$$tools_dir/node"; \
+			curl -fsSL "https://nodejs.org/dist/v$$req_node/node-v$$req_node-linux-$(NODE_ARCH).tar.xz" \
+				| tar -xJ --strip-components=1 -C "$$tools_dir/node"; \
+			export PATH="$$tools_dir/node/bin:$$PATH"; \
+		fi; \
+	fi; \
+	req_pnpm=$$(sed -n 's/.*"packageManager"[[:space:]]*:[[:space:]]*"pnpm@\([^"+]*\).*/\1/p' package.json 2>/dev/null | head -n 1); \
+	cur_pnpm=$$(pnpm --version 2>/dev/null || true); \
+	if [ -z "$$cur_pnpm" ] || { [ -n "$$req_pnpm" ] && [ "$$cur_pnpm" != "$$req_pnpm" ]; }; then \
+		echo "dh_auto_build: bootstrapping pnpm@$${req_pnpm:-latest}"; \
+		rm -rf "$$tools_dir/pnpm"; \
+		mkdir -p "$$tools_dir/pnpm"; \
+		npm install --no-audit --no-fund --prefix "$$tools_dir/pnpm" "pnpm@$${req_pnpm:-latest}"; \
+		export PATH="$$tools_dir/pnpm/node_modules/.bin:$$PATH"; \
+	fi; \
 	if [ -n "$(BLOCKIDE_ELECTRON_MIRROR)" ]; then export ELECTRON_MIRROR="$(BLOCKIDE_ELECTRON_MIRROR)"; fi; \
 	export VSCODE_QUALITY=$${VSCODE_QUALITY:-stable}; \
 	if [ ! -d node_modules/.pnpm ]; then \
 		echo "dh_auto_build: installing dependencies"; \
-		pnpm install --frozen-lockfile; \
+		ELECTRON_SKIP_BINARY_DOWNLOAD=1 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 pnpm install --frozen-lockfile; \
 	fi; \
 	echo "dh_auto_build: compiling (gulp core-ci)"; \
 	pnpm run gulp core-ci; \
@@ -202,6 +227,7 @@ override_dh_builddeb:
 
 override_dh_auto_clean:
 	dh_auto_clean
+	rm -rf debian/.tools
 	rm -f debian/$(PKG).substvars debian/files
 
 .PHONY: override_dh_auto_configure override_dh_auto_build override_dh_auto_test \

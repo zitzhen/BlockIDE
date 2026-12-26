@@ -2,7 +2,16 @@ Source: blockide
 Section: editors
 Priority: optional
 Maintainer: Oliver Lin <oliver@liuxiaozhen.dev>
-Build-Depends: debhelper-compat (= 13)
+Build-Depends:
+ debhelper-compat (= 13),
+ ca-certificates,
+ curl,
+ git,
+ libkrb5-dev,
+ libxkbfile-dev,
+ pkg-config,
+ python3,
+ xz-utils
 Rules-Requires-Root: no
 Standards-Version: 4.7.0
 Homepage: https://github.com/zitzhen/BlockIDE
