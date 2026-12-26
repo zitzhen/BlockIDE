@@ -75,7 +75,7 @@ jobs:
         if: inputs.platform == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbfile-dev libkrb5-dev fakeroot rpm
+          sudo apt-get install -y pkg-config libxkbfile-dev libkrb5-dev fakeroot rpm debhelper dpkg-dev
 
       - name: Install dependencies
         env:
@@ -101,9 +101,16 @@ jobs:
           tar -czf "artifacts/BlockIDE-linux-x64-${VERSION}.tar.gz" \
             -C "$(dirname "$GITHUB_WORKSPACE")" VSCode-linux-x64
 
-          pnpm run gulp vscode-linux-x64-prepare-deb
-          pnpm run gulp vscode-linux-x64-build-deb
-          DEB_PATH="$(find .build/linux/deb -name '*.deb' -print -quit)"
+          # 使用根目录 debian/ 打包，复用上方产出的 ../VSCode-linux-x64，避免重复编译
+          DEB_VERSION="$(dpkg-parsechangelog -S Version)"
+          DEB_UPSTREAM_VERSION="$(printf '%s' "$DEB_VERSION" | sed -E 's/-[0-9]+$//')"
+          if [ "$DEB_UPSTREAM_VERSION" != "$VERSION" ]; then
+            echo "::error::debian/changelog version ($DEB_VERSION) does not match package.json version ($VERSION)"
+            exit 1
+          fi
+          DEB_ARCH="$(dpkg --print-architecture)"
+          BLOCKIDE_SKIP_BUILD=1 dpkg-buildpackage -us -uc -b
+          DEB_PATH="$(dirname "$GITHUB_WORKSPACE")/blockide_${DEB_VERSION}_${DEB_ARCH}.deb"
           cp "$DEB_PATH" "artifacts/BlockIDE-linux-x64-${VERSION}.deb"
 
           pnpm run gulp vscode-linux-x64-prepare-rpm
