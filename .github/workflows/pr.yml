@@ -316,6 +316,9 @@ jobs:
     name: Linux
     needs: changes
     if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/pr-linux-test.yml
     with:
       electron_unit_affected: false
@@ -345,6 +348,9 @@ jobs:
     name: Windows
     needs: changes
     if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/pr-win32-test.yml
     with:
       electron_unit_affected: false
