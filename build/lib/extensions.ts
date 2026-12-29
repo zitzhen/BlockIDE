@@ -71,6 +71,7 @@ const esbuildScriptsByExtension: Record<string, { readonly script: string; reado
 	// (see `build/azure-pipelines/copilot/upload-sourcemaps-steps.yml`). The script ends with Copilot's
 	// postinstall.
 	'copilot': { script: '.esbuild.mts', args: ['--sourcemaps', '--shipped-bundles-only'], typeCheckAfterBuild: true },
+	'minecraft-workbench': { script: '.esbuild.mts', args: [] },
 };
 
 function fromLocal(extensionPath: string, forWeb: boolean): Stream {
