@@ -57,6 +57,11 @@ nodeLinker: isolated
 # Don't hoist the workspace packages by their names (emmet, gulp, npm, git, ...) into
 # node_modules/.pnpm/node_modules, where they would hide the npm packages of the same name.
 hoistWorkspacePackages: false
+# extensions/minecraft-workbench/.esbuild.mts resolves @xmcl/unzip directly (transitive dep of @xmcl/core)
+publicHoistPattern:
+  - '*eslint*'
+  - '*prettier*'
+  - '@xmcl/unzip'
 strictPeerDependencies: false
 autoInstallPeers: false
 dedupePeerDependents: false
