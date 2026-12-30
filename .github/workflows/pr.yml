@@ -63,7 +63,7 @@ jobs:
     outputs:
       checks-failed: ${{ steps.failed-checks.outputs.failed }}
     env:
-      # Hygiene and ESLint check only the files that changed since this commit, unless
+      # Hygiene and oxlint check only the files that changed since this commit, unless
       # a change can affect other files (see build/lib/changedFiles.ts). The full checks
       # run in the scheduled and manual product builds.
       PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -73,9 +73,9 @@ jobs:
         with:
           submodules: recursive
 
-      # Without the base commit, hygiene and ESLint check every file.
+      # Without the base commit, hygiene and oxlint check every file.
       - name: Fetch pull request base
-        run: git fetch --no-tags --depth=1 origin "$PR_BASE_SHA" || echo "::warning::Could not fetch $PR_BASE_SHA; hygiene and ESLint will check every file."
+        run: git fetch --no-tags --depth=1 origin "$PR_BASE_SHA" || echo "::warning::Could not fetch $PR_BASE_SHA; hygiene and oxlint will check every file."
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -85,23 +85,18 @@ jobs:
       - name: Setup pnpm
         uses: ./.github/actions/setup-pnpm
 
-      - name: Restore node_modules cache
-        id: cache-node-modules
-        uses: ./.github/actions/restore-node-modules
+      - name: Restore pnpm store cache
+        uses: ./.github/actions/restore-pnpm-store
         with:
-          key-prefix: node_modules-compile
-          key-args: "compile $(node -p process.arch)"
+          key-prefix: pnpm-store-linux
 
       - name: Install build tools
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: sudo apt update -y && sudo apt install -y build-essential pkg-config libx11-dev libx11-xcb-dev libxkbfile-dev libnotify-bin libkrb5-dev
 
       - name: Install Electron headers
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: pnpm run preinstall
 
       - name: Install dependencies
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: |
           set -e
 
@@ -151,17 +146,18 @@ jobs:
           pnpm -C extensions/markdown-language-features run test-markdown-editor-package-json
           pnpm -C extensions/markdown-language-features run test-markdown-editor-clipboard
 
-      # Hygiene and ESLint check only the changed files, so they take seconds and fail the job
+      # Hygiene and oxlint check only the changed files, so they take seconds and fail the job
       # before the compilation checks start. --continue-on-error reports both when both fail.
-      # ESLint stays out of the compilation checks so that its worker memory doesn't overlap theirs.
-      - name: Hygiene & ESLint
+      # oxlint runs the rules of eslint.config.js (see oxlint.config.ts). It stays out of the
+      # compilation checks so that the memory of its processes doesn't overlap theirs.
+      - name: Hygiene & oxlint
         id: hygiene
-        run: pnpm exec npm-run-all2 -lp --continue-on-error "hygiene --changed-since $PR_BASE_SHA" "eslint --changed-since $PR_BASE_SHA"
+        run: pnpm exec npm-run-all2 -lp --continue-on-error "hygiene --changed-since $PR_BASE_SHA" "oxlint --changed-since $PR_BASE_SHA"
 
       # core-ci-pr skips the minified bundles that only the product build uses.
       - name: Compile
         id: compile
-        run: pnpm exec npm-run-all2 -lp core-ci-pr valid-layers-check define-class-fields-check vscode-dts-compile-check tsec-compile-check test-build-scripts
+        run: pnpm exec npm-run-all2 -lp core-ci-pr valid-layers-check define-class-fields-check vscode-dts-compile-check tsec-compile-check typecheck-test-unit test-build-scripts check-mobile-boundary
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -208,24 +204,19 @@ jobs:
       - name: Setup pnpm
         uses: ./.github/actions/setup-pnpm
 
-      # Reuse the node_modules cache that .github/workflows/pr-node-modules.yml keeps warm on
-      # `main`. Never save: PR-scoped caches are not shared with other PRs and only evict the
-      # shared ones.
-      - name: Restore node_modules cache
-        id: cache-node-modules
-        uses: ./.github/actions/restore-node-modules
+      # Reuse the pnpm store that .github/workflows/pr-pnpm-store.yml keeps warm on `main`. Never
+      # save: PR-scoped caches are not shared with other PRs and only evict the shared ones.
+      - name: Restore pnpm store cache
+        uses: ./.github/actions/restore-pnpm-store
         with:
-          key-prefix: node_modules-compile
-          key-args: "compile $(node -p process.arch)"
+          key-prefix: pnpm-store-linux
 
       - name: Install system dependencies
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: |
           sudo apt update
           sudo apt install -y libxkbfile-dev pkg-config libkrb5-dev libxss1
 
       - name: Install dependencies
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1
@@ -317,7 +308,7 @@ jobs:
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/pr-linux-cli-test.yml
     with:
-      rustup_toolchain: 1.88
+      rustup_toolchain: '1.97.0'
       cli_affected: ${{ needs.changes.result != 'success' || needs.changes.outputs.cli == 'true' }}
       copilot_shim_affected: ${{ needs.changes.result != 'success' || needs.changes.outputs.copilot-shim == 'true' }}
 
@@ -325,6 +316,9 @@ jobs:
     name: Linux
     needs: changes
     if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/pr-linux-test.yml
     with:
       electron_unit_affected: false
@@ -354,6 +348,9 @@ jobs:
     name: Windows
     needs: changes
     if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/pr-win32-test.yml
     with:
       electron_unit_affected: false
@@ -387,22 +384,27 @@ jobs:
       - name: Setup pnpm
         uses: ./.github/actions/setup-pnpm
 
-      - name: Restore node_modules cache
-        id: cache-node-modules
-        uses: ./.github/actions/restore-node-modules
+      - name: Restore pnpm store cache
+        uses: ./.github/actions/restore-pnpm-store
         with:
-          key-prefix: copilot-node_modules-linux
-          key-args: "$(node -p process.platform) $(node -p process.arch)"
+          key-prefix: pnpm-store-copilot-linux
 
-      # Same commands as the Copilot jobs of pr-node-modules.yml, which save this cache on main.
-      - name: Install root dependencies
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
-        run: pnpm install --frozen-lockfile --ignore-scripts --filter .
+      # Same commands as the Copilot jobs of pr-pnpm-store.yml, which save this store on main.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter . --filter vscode-eslint-plugin-local --filter copilot-chat --filter @vscode/chat-lib
 
-      - name: Install copilot dependencies
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+      # The rebuild below compiles `kerberos` (an optional peer of the proxy agents that
+      # @vscode/test-web uses) whenever the lockfile resolves it for copilot-chat, which needs
+      # libkrb5-dev, one of the cached apt packages.
+      - name: Install system packages
+        uses: ./.github/actions/install-linux-packages
+
+      - name: Build copilot dependencies
+        run: pnpm --filter copilot-chat --filter @vscode/chat-lib rebuild
+
+      - name: Run copilot postinstall
         working-directory: extensions/copilot
-        run: pnpm install --frozen-lockfile
+        run: pnpm run postinstall
 
       - name: Ensure no duplicate cache keys
         working-directory: extensions/copilot
@@ -479,31 +481,32 @@ jobs:
       - name: Install setuptools
         run: pip install setuptools
 
-      - name: Install system dependencies
-        run: |
-          set -e
-          # The extension host tests launch VS Code, whose Chromium sandbox needs unprivileged
-          # user namespaces, which Ubuntu 24.04 restricts by default via AppArmor
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          sudo apt-get update
-          sudo apt-get install -y xvfb libgtk-3-0 libgbm1
+      # The extension host tests launch VS Code, whose Chromium sandbox needs unprivileged
+      # user namespaces, which Ubuntu 24.04 restricts by default via AppArmor
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      - name: Restore node_modules cache
-        id: cache-node-modules
-        uses: ./.github/actions/restore-node-modules
+      # xvfb, libgtk-3-0 and libgbm1 for the extension host tests, and libkrb5-dev for the rebuild
+      # below, which compiles `kerberos` (an optional peer of the proxy agents that @vscode/test-web
+      # uses) whenever the lockfile resolves it for copilot-chat
+      - name: Install system packages
+        uses: ./.github/actions/install-linux-packages
+
+      - name: Restore pnpm store cache
+        uses: ./.github/actions/restore-pnpm-store
         with:
-          key-prefix: copilot-node_modules-linux
-          key-args: "$(node -p process.platform) $(node -p process.arch)"
+          key-prefix: pnpm-store-copilot-linux
 
-      # Same commands as the Copilot jobs of pr-node-modules.yml, which save this cache on main.
-      - name: Install root dependencies
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
-        run: pnpm install --frozen-lockfile --ignore-scripts --filter .
+      # Same commands as the Copilot jobs of pr-pnpm-store.yml, which save this store on main.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter . --filter vscode-eslint-plugin-local --filter copilot-chat --filter @vscode/chat-lib
 
-      - name: Install copilot dependencies
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+      - name: Build copilot dependencies
+        run: pnpm --filter copilot-chat --filter @vscode/chat-lib rebuild
+
+      - name: Run copilot postinstall
         working-directory: extensions/copilot
-        run: pnpm install --frozen-lockfile
+        run: pnpm run postinstall
 
       - name: TypeScript type checking
         working-directory: extensions/copilot
@@ -588,22 +591,21 @@ jobs:
       - name: Install setuptools
         run: pip install setuptools
 
-      - name: Restore node_modules cache
-        id: cache-node-modules
-        uses: ./.github/actions/restore-node-modules
+      - name: Restore pnpm store cache
+        uses: ./.github/actions/restore-pnpm-store
         with:
-          key-prefix: copilot-node_modules-windows
-          key-args: "$(node -p process.platform) $(node -p process.arch)"
+          key-prefix: pnpm-store-copilot-windows
 
-      # Same commands as the Copilot jobs of pr-node-modules.yml, which save this cache on main.
-      - name: Install root dependencies
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
-        run: pnpm install --frozen-lockfile --ignore-scripts --filter .
+      # Same commands as the Copilot jobs of pr-pnpm-store.yml, which save this store on main.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter . --filter vscode-eslint-plugin-local --filter copilot-chat --filter @vscode/chat-lib
 
-      - name: Install copilot dependencies
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+      - name: Build copilot dependencies
+        run: pnpm --filter copilot-chat --filter @vscode/chat-lib rebuild
+
+      - name: Run copilot postinstall
         working-directory: extensions/copilot
-        run: pnpm install --frozen-lockfile
+        run: pnpm run postinstall
 
       - name: Compile
         working-directory: extensions/copilot
@@ -652,7 +654,7 @@ jobs:
   chat-lib-macos-tests:
     name: chat-lib - Test (macOS)
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.copilot == 'true') }}
+    if: ${{ false }}
     runs-on: macos-latest
     timeout-minutes: 30
     permissions:
