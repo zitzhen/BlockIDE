@@ -1,6 +1,6 @@
 {
   "name": "BlockIDE",
-  "version": "1.0.6+build.2",
+  "version": "1.0.6+build.3",
   "packageManager": "pnpm@12.26.0",
   "distro": "12a6f19e3171a5cc47967c67f3dd07ab0c70523b",
   "nativeBuild": {
