@@ -569,26 +569,24 @@ jobs:
       - name: Setup pnpm
         uses: ./.github/actions/setup-pnpm
 
-      # 本 job 只需要运行 gulp 打包任务，不需要编译产物（out/），也不该重付一次
-      # 约 11 分钟的 pnpm install。先复用仓库已有的 node_modules 缓存（PR / main 的
-      # pr-node-modules 会预热），命中时直接解包；未命中才安装并把结果存回缓存。
-      - name: Restore node_modules cache
-        id: node-modules-cache
-        uses: ./.github/actions/restore-node-modules
+      # 本 job 只需要运行 gulp 打包任务，不需要编译产物（out/）。
+      # 先复用仓库已有的 pnpm store 缓存（PR / main 的 pr-pnpm-store 会预热），
+      # 命中时直接从本地 store 硬链接安装；未命中则在安装后把 store 存回缓存。
+      - name: Restore pnpm store cache
+        id: pnpm-store
+        uses: ./.github/actions/restore-pnpm-store
         with:
-          key-prefix: node_modules-windows
-          key-args: "win32 ${{ inputs.arch }} $(node -p process.arch)"
+          key-prefix: pnpm-store-windows
 
       - name: Install dependencies
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
         run: pnpm install --frozen-lockfile
 
-      - name: Save node_modules cache
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
-        uses: ./.github/actions/save-node-modules
+      - name: Save pnpm store cache
+        if: steps.pnpm-store.outputs.cache-hit != 'true'
+        uses: ./.github/actions/save-pnpm-store
 
       - name: Download Windows client
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
