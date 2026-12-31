@@ -1,3 +1,9 @@
+blockide (1.0.8) unstable; urgency=medium
+
+  * update v1.0.8
+
+ -- Oliver Lin <oliver@liuxiaozhen.dev> Thu, 31 Dec 2026 22:45:31 +0800
+
 blockide (1.0.7) unstable; urgency=medium
 
   * Fix 1.0.6+build.3 Release error
