@@ -1,3 +1,10 @@
+blockide (1.1.1) unstable; urgency=medium
+
+  * update v1.1.1
+  * update minecraft-workbench
+
+ -- Oliver Lin <oliver@liuxiaozhen.dev> Fri, 01 Jan 2027 14:09:55 +0800
+
 blockide (1.1.0) unstable; urgency=medium
 
   * update v1.1.0
